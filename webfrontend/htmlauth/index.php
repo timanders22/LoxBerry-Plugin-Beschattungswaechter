@@ -9,6 +9,9 @@
  */
 /* B10 (Gruppe 23, Bauform Marstek M2): keine PHP-Meldung in die Seite oder in einen Download - am Geraet steht
    display_errors ohnehin auf Off; Meldungen gehen ins Fehlerprotokoll des Webservers. */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 ini_set('display_errors', '0');
 ini_set('log_errors', '1');
 
@@ -85,7 +88,7 @@ $bw_rahmen = class_exists('LBWeb', false);
    ein Unterabschnitt - mit eigenem Formular und eigenem Speicher-Handler:
    ein Sammel-Handler setzt Haken per isset() und wuerde beim Absenden des
    einen Formulars die Werte des anderen stillschweigend nullen. */
-$bw_reiter = array('tab-settings', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$bw_reiter = array('tab-settings', 'tab-schaubild', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 $bw_tab = 'tab-settings';
 if (in_array(bw_eingabe($_POST, 'activetab'), $bw_reiter, true)) {
     $bw_tab = bw_eingabe($_POST, 'activetab');
@@ -111,6 +114,8 @@ $bw_meldungen = array();
 $bw_fehler = array();
 /* X-2: die eingetippten Werte eines beanstandeten Formulars (bw_eingaben_sammeln()). */
 $bw_eingaben = null;
+$bw_sb = require __DIR__ . '/schaubild_linie.php';
+$bw_sb_felder = bw_fmt() . '<input data-role="none" type="hidden" name="activetab" value="tab-schaubild">';
 
 /* ---------------------------------------------------------------- *
  * Der Wachposten - EIN Posten, vor allen Handlern.
@@ -178,11 +183,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['speichern'])) {
         $bw_beanstandet[] = 'ms_nr';
     }
 
-    /* 0.9.40 (G2): die Verbindung zum Miniserver - Auswahl mit genau "auto", "0", "1". "0"/"1" werden zu Zahlen,
+    /* 0.9.40 (G2): die Verbindung zum Miniserver - Auswahl mit genau "auto", "0", "1", "2". Ziffern werden zu Zahlen,
        alles andere (auch ein fehlendes Feld, ein Feld statt Text, " auto") wird abgewiesen und reist mit (X-2),
        gespeichert wird dann nichts (Entscheidung 16). Gepruefte Regel: bw_wert_pruefen('tls'). */
     $bw_tls_roh = isset($_POST['tls']) ? $_POST['tls'] : null;
-    $bw_tls = ($bw_tls_roh === '0') ? 0 : (($bw_tls_roh === '1') ? 1 : $bw_tls_roh);
+    $bw_tls = in_array($bw_tls_roh, array('0', '1', '2'), true) ? (int) $bw_tls_roh : $bw_tls_roh;
     if (bw_wert_pruefen('tls', $bw_tls)) {
         $bw_neu['tls'] = $bw_tls;
     } else {
@@ -373,6 +378,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['speichern_mqtt'])) {
  * jetzt/pruefen mit Merkwort wirken unabhaengig davon. */
 /* 0.9.34: Sprachansagen, eigenes Formular, eigene Datei. Die Testansage spricht immer. */
 /* 0.9.47: Testmeldung an SignalBot (Knopf unter den Sprachansagen) - wie die Testansage darunter. */
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($bw_sb_ok, $bw_sb_satz) = schaubild_absenden($bw_sb, $_POST);
+    if ($bw_sb_ok) { $bw_meldungen[] = bw_e($bw_sb_satz); } else { $bw_fehler[] = bw_e($bw_sb_satz); }
+    $bw_tab = 'tab-schaubild';
+}
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['meld_test'])) {
     list($bw_at, $bw_ag) = bw_meld_test();
     if ($bw_at) { $bw_meldungen[] = bw_t('SIGNALMELDUNG.T_OK'); } else { $bw_fehler[] = $bw_ag; }
@@ -716,7 +726,7 @@ if (sicherung_lade_eingang($_POST) !== '') {
         $bw_fehler[] = bw_e(sicherung_t('K_LADE_HAKEN_FEHLT', $bw_ladeb));
     } else {
         $bw_ld = bw_lade_roh();
-        $bw_lv = bw_config(false);
+        $bw_lv = bw_lade_verwendet();
         $bw_un = array();
         if ($bw_ld !== null) {
             list($bw_lneu, $bw_un) = sicherung_lade_uebernehmen_stand($bw_ld, $bw_lv, sicherung_lade_beanstandungen($bw_ladeb, $bw_ld, $bw_lv));
@@ -743,6 +753,7 @@ if (isset($_SERVER['REQUEST_METHOD']) && $_SERVER['REQUEST_METHOD'] === 'POST') 
         exit;
     }
 } else {
+    schaubild_abruf($bw_sb, $bw_sb_felder);
     $bw_einmal = bw_einmal_lesen();
     if (is_array($bw_einmal)) {
         $bw_meldungen = array_merge($bw_meldungen, $bw_einmal['meldungen']);
@@ -826,7 +837,14 @@ if ($bw_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -948,6 +966,8 @@ if ($bw_gewaehlt !== null) {
 <div class="sm-tabs">
   <a class="sm-tab<?= $bw_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"
      href="index.php?form=settings"><?php echo bw_t('REITER.EINSTELLUNGEN'); ?></a>
+  <a class="sm-tab<?= $bw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"
+     href="index.php?form=schaubild"><?php echo bw_t('SCHAUBILD.REITER'); ?></a>
   <a class="sm-tab<?= $bw_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt"
      href="index.php?form=mqtt">MQTT</a>
   <a class="sm-tab<?= $bw_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"
@@ -1021,13 +1041,15 @@ $bw_tls_wahl = bw_formwert($bw_eg, 'tls', is_string($bw_tls_ist) ? $bw_tls_ist :
     <option value="auto"<?= $bw_tls_wahl === 'auto' ? ' selected' : '' ?>><?= bw_e(bw_t('TEXT.TLS_AUTO')) ?></option>
     <option value="0"<?= $bw_tls_wahl === '0' ? ' selected' : '' ?>><?= bw_e(bw_t('TEXT.TLS_AUS')) ?></option>
     <option value="1"<?= $bw_tls_wahl === '1' ? ' selected' : '' ?>><?= bw_e(bw_t('TEXT.TLS_EIN')) ?></option>
-<?php if (!in_array($bw_tls_wahl, array('auto', '0', '1'), true)) { ?>
+    <option value="2"<?= $bw_tls_wahl === '2' ? ' selected' : '' ?>><?= bw_e(bw_t('MSTLS.OPT_STRENG')) ?></option>
+<?php if (!in_array($bw_tls_wahl, array('auto', '0', '1', '2'), true)) { ?>
     <option value="<?= bw_e($bw_tls_wahl) ?>" selected><?= bw_e($bw_tls_wahl . ' ' . bw_t('TEXT.TLS_UNGUELTIG')) ?></option>
 <?php } ?>
   </select>
   <p class="sm-hilfe"><?= sprintf(bw_t('TEXT.H_TLS'),
       bw_e($bw_gewaehlt !== null ? bw_t(!empty($bw_gewaehlt['lb_https']) ? 'TEXT.TLS_LB_EIN' : 'TEXT.TLS_LB_AUS') : '-'),
       bw_e($bw_gewaehlt !== null ? bw_ms_verbindung_text($bw_gewaehlt['verbindung']) : '-')) ?></p>
+  <p class="sm-hilfe"><?= bw_e(bw_t('MSTLS.HINWEIS')) ?></p>
 </div>
 
 <div class="sm-feld">
@@ -1205,6 +1227,12 @@ if ($bw_altwerte) { ?>
     <button data-role="none" class="sm-btn sm-b-aktion" type="submit" name="bw_zurueck" value="1"><?= bw_t('TEXT.K_ZURUECK') ?></button>
   </form>
 </div>
+</div>
+
+<!-- ================= Schaubild ================= -->
+<div class="sm-seite<?= $bw_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?php echo bw_t('SCHAUBILD.REITER'); ?></h2>
+<?= schaubild_reiter_html($bw_sb, $bw_sb_felder) ?>
 </div>
 
 <!-- ================= MQTT ================= -->
@@ -1770,6 +1798,9 @@ if ($bw_vl === null) {
         $bw_vlk ? bw_t('TEXT.S_VORLAGEN_KAPUTT') . ' ' . implode(', ', $bw_vlk) : implode('; ', $bw_vlt));
 }
 
+list($bw_sb_ok, $bw_sb_satz) = schaubild_pruefzeile($bw_sb);
+bw_zeile($bw_selbst, bw_t('SCHAUBILD.PRUEFUNG'), $bw_sb_ok ? 1 : 0, $bw_sb_satz);
+
 /* Gezaehlt wird in DIESER Datei, nicht in einer zweiten Liste daneben. */
 $bw_quelle = (string) @file_get_contents(__FILE__);
 if ($bw_quelle === '') {
@@ -1890,6 +1921,13 @@ if (!$bw_ms) {
 if ($bw_gewaehlt !== null) {
     list($bw_vbs, $bw_vbt) = bw_verbindung_pruefzeile($bw_cfg, $bw_test_offen);
     bw_zeile($bw_selbst, bw_t('TEXT.S_VERBINDUNG'), $bw_vbs, $bw_vbt);
+    $bw_vb = $bw_gewaehlt['verbindung'];
+    if ($bw_vb['tls'] !== null) {
+        list($bw_zs, $bw_zt) = $bw_test_offen
+            ? mstls_pruefzeile($bw_gewaehlt['adresse'], $bw_vb['port'], $bw_vb['tls'], $bw_vb['wahl'] === 2, 'bw_t')
+            : array(-1, sprintf(bw_t('TEXT.S_VB_NUR_TEST'), bw_ms_verbindung_text($bw_vb)));
+        bw_zeile($bw_selbst, bw_t('MSTLS.PRUEF'), $bw_zs < 0 ? 2 : $bw_zs, $bw_zt);
+    }
 }
 
 /* Der Cron-Eintrag. Ohne ihn steht das Plugin da und tut nichts, und man
@@ -2237,6 +2275,7 @@ if ($bw_cez) { ?>
 	zeige(<?= json_encode($bw_tab) ?>);
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($bw_rahmen) {
     LBWeb::lbfooter();

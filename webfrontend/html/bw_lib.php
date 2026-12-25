@@ -5,7 +5,9 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * sichern" und "Einstellungen zurueckspielen" verhalten sich in allen Plugins des Hauses gleich. Liegt neben
  * dieser Datei und schuetzt sich selbst gegen doppeltes Laden. */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.47, Regeln/07)
+require_once __DIR__ . '/ms_tls.php';
 /**
  * Beschattungswaechter - gemeinsamer Unterbau
  *
@@ -402,8 +404,8 @@ function bw_wert_pruefen($schluessel, $wert)
     if (preg_match('/^fassade[2-6]$/', $schluessel)) { $schluessel = 'fassade'; }
     switch ($schluessel) {
         case 'tls':
-            /* 0.9.40 (G1): genau 'auto', 0 oder 1 - am ROHEN Wert, nicht an der Zeichenkette $s: "1", true, 1.0 und
-               ' auto' werden abgewiesen, nicht gedeutet. Das Formular wandelt '0'/'1' vorher in Zahlen. */
+            /* 0.9.40 (G1): genau 'auto', 0, 1 oder 2 - am ROHEN Wert, nicht an der Zeichenkette $s: "1", true, 1.0 und
+               ' auto' werden abgewiesen, nicht gedeutet. Das Formular wandelt '0'/'1'/'2' vorher in Zahlen. */
             return bw_wert_tls($wert);
         case 'aktiv':
         case 'mqtt_ein':
@@ -932,12 +934,20 @@ function bw_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function bw_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = bw_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = bw_tts($cfg); }
+    return $cfg;
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst bw_config(false)). */
 function bw_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = bw_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(bw_lade_b($maskiert), $d, is_array($cfg) ? $cfg : bw_config(false));
+    return sicherung_lade_beanstandungen(bw_lade_b($maskiert), $d, bw_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $c nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -945,7 +955,7 @@ function bw_lade_behalten(array $c)
 {
     $d = bw_lade_roh();
     if ($d === null) { return $c; }
-    $v = bw_config(false);
+    $v = bw_lade_verwendet();
     list($c, ) = sicherung_lade_behalten($c, $d, $v, sicherung_lade_beanstandungen(bw_lade_b(false), $d, $v));
     return $c;
 }
@@ -1233,27 +1243,20 @@ function bw_miniserver_gewaehlt(array $c, ?array $alle = null)
  * gewaehlten Miniserver (bw_ms_ergaenzen() aus bw_miniserver_gewaehlt()),
  * und EIN Abrufweg (bw_ms_abruf()) fuer Befehl, Strukturdatei und Zustaende.
  *
- * ZERTIFIKAT: Die rohe IP traegt kein passendes Zertifikat - gemessen am
- * 12.11.2026 an der Anlage: Let's Encrypt fuer *.<serien>.dyndns.loxonecloud.com,
- * gegen die IP "IP address mismatch". Der dyndns-Name braucht eine
- * Namensaufloesung, die die FRITZ!Box im Heimnetz verweigert (DNS-Rebind-
- * Schutz, Regeln/12). Deshalb dieselbe Entscheidung wie der Dashboard-Dienst
- * 0.9.44 (lox_client.py _ssl_kontext()): die IP aus der LoxBerry-
- * Konfiguration, verschluesselt, aber ohne Pruefung von Name und Kette. Wer
- * sich zwischen LoxBerry und Miniserver haengen kann, koennte sich als
- * Miniserver ausgeben; im Heimnetz ist das die uebliche Abwaegung.
+ * ZERTIFIKAT (seit 0.9.50): prueft ms_tls.php gegen den Loxone-Namen; angesprochen wird weiter die IP, weil den
+ * Namen im Heimnetz oft der DNS-Rebind-Schutz verwirft.
  * ================================================================== */
 
-/** Ist $w ein erlaubter Wert fuer tls? Nur genau 'auto', 0 und 1 - kein true, kein "1", kein 1.0 (G1). */
+/** Ist $w ein erlaubter Wert fuer tls? Nur genau 'auto', 0, 1 und 2 - kein true, kein "1", kein 1.0 (G1). */
 function bw_wert_tls($w)
 {
-    return $w === 'auto' || $w === 0 || $w === 1;
+    return $w === 'auto' || $w === 0 || $w === 1 || $w === 2;
 }
 
 /**
  * Die Verbindung zu einem Miniserver aus bw_miniserver(), wie das Plugin sie waehlt.
  *
- * 'auto': TLS genau dann, wenn der LoxBerry https sagt (lb_https); 1 immer; 0 nie. Port bei TLS Porthttps
+ * 'auto': TLS genau dann, wenn der LoxBerry https sagt (lb_https); 1 und 2 immer; 0 nie. Port bei TLS Porthttps
  * (fehlt oder ungueltig: 443), sonst Port (fehlt: 80). Ein anderer Wert wird nicht gedeutet: tls null, und
  * bw_ms_abruf() fragt dann nicht. Rueckgabe: wahl, lb_https, tls (true/false/null), port, widerspruch (tls=0,
  * der LoxBerry fuehrt den Miniserver aber mit https - G3: gemeldet, nicht umgedeutet).
@@ -1266,7 +1269,7 @@ function bw_ms_verbindung(array $m, array $c)
     if (!bw_wert_tls($wahl)) {
         return $aus;
     }
-    $aus['tls'] = ($wahl === 'auto') ? $lb_https : ($wahl === 1);
+    $aus['tls'] = ($wahl === 'auto') ? $lb_https : ($wahl === 1 || $wahl === 2);
     if ($aus['tls']) {
         $roh = isset($m['porthttps']) ? (string) $m['porthttps'] : '';
         $n = preg_match('/^[0-9]{1,5}\z/', $roh) ? (int) $roh : 0;
@@ -1355,7 +1358,16 @@ function bw_ms_abruf(array $m, $pfad, array $kopf, $frist)
     if (isset($m['verbindung']) && is_array($m['verbindung'])) {
         bw_tls_widerspruch_melden($m['verbindung']);
     }
-    list($code, $roh, $fehler, $ort) = bw_holen($url, $kopf, $frist, true);
+    $streng = isset($m['verbindung']['wahl']) && $m['verbindung']['wahl'] === 2;
+    $weg = mstls_weg($url, $streng, $frist);
+    $satz = mstls_satz($weg['stand'], $streng);
+    if ($satz !== '') {
+        bw_log_wenn_neu('zertifikat', $satz, 86400);
+    }
+    if ($weg['fehler'] !== '') {
+        return array(0, null, $weg['fehler'] === 'streng' ? bw_t('MSTLS.E_STRENG') : $weg['text'], $url, false);
+    }
+    list($code, $roh, $fehler, $ort) = bw_holen($url, $kopf, $frist, $weg);
     $umgeleitet = in_array($code, array(301, 302, 307, 308), true)
         && strtolower(substr((string) $ort, 0, 8)) === 'https://';
     if ($umgeleitet) {
@@ -1662,7 +1674,7 @@ function bw_sicherung_beschreibung()
                           * sie abgewiesen. Gemessen am Block der DATEI, denn Regel 3 des Moduls setzt ein leeres
                           * Feld vorher auf den geltenden Wert. */
                          if (ansage_sicherung_mangel($roh) || !is_array($w)) {
-                             return bw_t('ANSAGEPLUGIN.M_FEHL');
+                             return bw_e(bw_ansage_warum('tts', $w));
                          }
                          /* Frage 47 (Entscheidung des Hausherrn 18.11.2026): ein bekannter Eintrag mit ungueltigem
                           * Wert weist die ganze Datei ab, und die Meldung nennt den Eintrag mit Grund. Dieselbe
@@ -1680,6 +1692,7 @@ function bw_sicherung_beschreibung()
         'ansage_regeln' => sicherung_block(array_keys(ansage_regeln_vorgaben())),
         'ansage_haken' => sicherung_block(array('stoerung')),
         'meldung'      => meld_sicherung_knoten(bw_ansage_anlaesse(), bw_meld_k()),     // 0.9.47
+        'schaubild'    => schaubild_sicherung_knoten(array('t' => 'bw_t')),
     );
     /* Wie bis 0.9.40: Leerraum am Rand eines Textes wird abgeschnitten (bw_wert_pruefen() prueft den
      * abgeschnittenen Text). */
@@ -3681,17 +3694,15 @@ function bw_wirkung_text(array $c, array $stand)
  *
  * Rueckgabe: array(HTTP-Code, Rumpf|null, Fehlertext, Location-Kopf oder '').
  *
- * $miniserver (seit 0.9.40, G1): der Abruf geht an den Miniserver (nur aus
- * bw_ms_abruf()). Bei https wird das Zertifikat dann nicht geprueft - die
- * Begruendung steht ueber bw_wert_tls(). Jeder andere Abruf (Wetter ueber
- * 127.0.0.1) bleibt, wie er war. Gefolgt wird einer Weiterleitung in keinem
+ * $weg: der Abruf geht an den Miniserver (nur aus bw_ms_abruf()), Adresse und
+ * TLS-Angaben kommen aus mstls_weg(). Jeder andere Abruf (Wetter ueber
+ * 127.0.0.1) laeuft ohne. Gefolgt wird einer Weiterleitung in keinem
  * Fall; ihr Ziel steht im vierten Feld, damit bw_ms_abruf() sie erkennt.
  */
-function bw_holen($url, array $kopf, $frist, $miniserver = false)
+function bw_holen($url, array $kopf, $frist, ?array $weg = null)
 {
-    $tls_ohne_pruefung = $miniserver && strtolower(substr((string) $url, 0, 8)) === 'https://';
     if (function_exists('curl_init')) {
-        $ch = curl_init($url);
+        $ch = curl_init($weg !== null ? $weg['url'] : $url);
         $opt = array(
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER     => $kopf,
@@ -3700,11 +3711,7 @@ function bw_holen($url, array $kopf, $frist, $miniserver = false)
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_USERAGENT      => 'LoxBerry Beschattungswaechter',
         );
-        if ($tls_ohne_pruefung) {
-            $opt[CURLOPT_SSL_VERIFYPEER] = false;
-            $opt[CURLOPT_SSL_VERIFYHOST] = 0;
-        }
-        curl_setopt_array($ch, $opt);
+        curl_setopt_array($ch, $weg !== null ? $opt + $weg['curl'] : $opt);
         $a = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $f = curl_error($ch);
@@ -3714,7 +3721,7 @@ function bw_holen($url, array $kopf, $frist, $miniserver = false)
         if (PHP_VERSION_ID < 80000) { curl_close($ch); }
         return array($code, $a === false ? null : $a, $f, $ort);
     }
-    list($code, $a, $ort) = bw_http_ohne_curl($url, $kopf, $frist, $tls_ohne_pruefung);
+    list($code, $a, $ort) = bw_http_ohne_curl($url, $kopf, $frist, $weg !== null ? $weg['ssl'] : array());
     return array($code, $a === false ? null : $a, $code === 0 ? bw_t('TEXT.E_KEINE_ANTWORT') : '', $ort);
 }
 
@@ -3738,11 +3745,10 @@ function bw_holen($url, array $kopf, $frist, $miniserver = false)
  *
  * Rueckgabe: array(HTTP-Code oder 0, Rumpf oder false, Location-Kopf oder '').
  *
- * $tls_ohne_pruefung (seit 0.9.40): nur fuer https an den Miniserver aus
- * bw_holen() - verschluesselt, aber ohne Pruefung von Name und Kette, wie
- * der curl-Zweig dort. Die Location steht als dritter Wert dabei (G4).
+ * $ssl: die TLS-Angaben aus mstls_weg() fuer den Miniserver. Die Location
+ * steht als dritter Wert dabei (G4).
  */
-function bw_http_ohne_curl($url, array $kopf, $frist, $tls_ohne_pruefung = false)
+function bw_http_ohne_curl($url, array $kopf, $frist, array $ssl = array())
 {
     $vorher = ini_get('default_socket_timeout');
     @ini_set('default_socket_timeout', (string) $frist);
@@ -3751,8 +3757,8 @@ function bw_http_ohne_curl($url, array $kopf, $frist, $tls_ohne_pruefung = false
         'timeout' => $frist, 'ignore_errors' => true,
         'follow_location' => 0, 'max_redirects' => 1,
         'user_agent' => 'LoxBerry Beschattungswaechter'));
-    if ($tls_ohne_pruefung) {
-        $optionen['ssl'] = array('verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true);
+    if ($ssl) {
+        $optionen['ssl'] = $ssl;
     }
     $ctx = stream_context_create($optionen);
     $code = 0;
@@ -3894,13 +3900,24 @@ function bw_befund(?array $c = null)
 /** Die Schluessel der Sprachansagen in der Hauptkonfiguration. */
 function bw_ansage_schluessel()
 {
-    return array('tts', 'ansage_regeln', 'ansage_haken', 'meldung', 'ansage_token_herkunft', 'ansage_aus_datei', 'ansage_fruehestens');
+    return array('tts', 'ansage_regeln', 'ansage_haken', 'meldung', 'ansage_token_herkunft', 'ansage_aus_datei', 'ansage_fruehestens', 'schaubild');
 }
 
 /** Die Vorgaben: nie gesetzt = ab Werk EIN. Ein gespeicherter Block bleibt, auch 'aus'. */
 function bw_ansage_vorgaben()
 {
-    return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('stoerung' => 1), 'meldung' => meld_vorgaben(bw_meld_haken_vorgabe(), bw_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0, 'ansage_fruehestens' => '07:30');
+    return array('tts' => ansage_werk_block(), 'ansage_regeln' => ansage_regeln_vorgaben(), 'ansage_haken' => array('stoerung' => 1), 'meldung' => meld_vorgaben(bw_meld_haken_vorgabe(), bw_meld_haken_vorgabe()), 'ansage_token_herkunft' => array(), 'ansage_aus_datei' => 0, 'ansage_fruehestens' => '07:30', 'schaubild' => schaubild_vorgaben());
+}
+
+/** Der Satz, warum ein Schluessel der Sprachansagen nicht gilt (nie ein Wert); ohne Kennung des Moduls der allgemeine Satz. */
+function bw_ansage_warum($k, $w)
+{
+    $g = '';
+    if ($k === 'tts' && is_array($w)) { ansage_wert_pruefen(ansage_sicherung_bereinigen($w), $g, bw_ansage_modi()); }
+    if ($k === 'ansage_regeln' && is_array($w)) { ansage_regeln_wert($w, $g); }
+    if ($g === '') { return bw_t('ANSAGEPLUGIN.M_FEHL'); }
+    $t = ansage_kennung_text($g, bw_ansage_k());
+    return strpos($t, $k . '.') === 0 ? $t : $k . ': ' . $t;
 }
 
 /** Wertpruefung fuer die Sprachansagen: null = nicht meine Schluessel, sonst tauglich ja/nein. */
@@ -3908,6 +3925,7 @@ function bw_ansage_wert($k, $w)
 {
     if (!in_array((string) $k, bw_ansage_schluessel(), true)) { return null; }
     if ((string) $k === 'meldung') { return !meld_block_pruefen($w, bw_ansage_anlaesse()); }     // 0.9.47
+    if ((string) $k === 'schaubild') { return !schaubild_block_pruefen($w); }
     $g = '';
     switch ((string) $k) {
         case 'tts':
@@ -4302,18 +4320,21 @@ function bw_ansage_takt($stufe, $jetzt = null)
     if (!is_array($w) || empty($w['seit'])) { return 'nichts'; }
     $cfg = bw_ansage_cfg();
     if (bw_tts($cfg)['mode'] === 'aus' || !bw_ansage_anlass_an('stoerung', $cfg)) {
-        @file_put_contents($f, '{}');
+        bw_json_schreiben($f, array());
         return 'aus';
     }
     if ((int) $stufe >= 5) {
-        @file_put_contents($f, '{}');
+        bw_json_schreiben($f, array());
         bw_log('Ansage entfaellt: die Stoerung ist vor der Ansage behoben.');
         return 'entfaellt';
     }
     $ab = isset($cfg['ansage_fruehestens']) && is_string($cfg['ansage_fruehestens']) ? $cfg['ansage_fruehestens'] : '07:30';
     /* 0.9.46: die Nachtruhe mit den Regeln fuer heute; die Uhrzeit zuerst, dann fragt sie den Broker nur ab $ab. */
     if (date('H:i', $jetzt) < $ab || bw_nachtruhe_heute(bw_ansage_regeln($cfg), $jetzt, bw_ansage_k())) { return 'wartet'; }
-    @file_put_contents($f, '{}');
+    if (!bw_json_schreiben($f, array())) {
+        bw_log('Ansage der Stoerung unterbleibt: ansage_stoerung.json laesst sich nicht schreiben.');
+        return 'aus';
+    }
     bw_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => bw_t('ANSAGEPLUGIN.SATZ_STOERUNG'))), $jetzt);
     return 'gelegt';
 }
@@ -4326,10 +4347,7 @@ function bw_ansage_merken($stufe, $alt, $c, $jetzt = null)
     if ((int) $stufe >= 5 || $vorher < 5 || empty($c['aktiv'])) { return false; }
     $cfg = bw_ansage_cfg();
     if (bw_tts($cfg)['mode'] === 'aus' || !bw_ansage_anlass_an('stoerung', $cfg)) { return false; }
-    $d = bw_paths()['datadir'];
-    if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    @file_put_contents($d . '/ansage_stoerung.json', (string) json_encode(array('seit' => $jetzt)));
-    return true;
+    return bw_json_schreiben(bw_paths()['datadir'] . '/ansage_stoerung.json', array('seit' => $jetzt));
 }
 
 function bw_melden(?array $c = null)

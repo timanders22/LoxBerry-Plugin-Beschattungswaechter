@@ -59,6 +59,8 @@
  *
  * (c) Beschattungswaechter Plugin Authors - MIT-Lizenz
  */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Die Bibliothek liegt in DIESEM Verzeichnis - installiert wie im Archiv.
@@ -76,6 +78,7 @@ if (!is_file($bw_lib)) {
     exit;
 }
 require_once $bw_lib;
+schaubild_band_http('aktion', array(), array('status', 'json'));
 
 header('Content-Type: text/plain; charset=utf-8');
 
@@ -148,7 +151,7 @@ if ($bw_soll === '') {
     bw_ende(403, ($bw_selftest ? 'SELFTEST' : 'BW') . ';OK=0;ERR=KEIN_TOKEN_EINGERICHTET',
             'abgewiesen - es ist kein Merkwort eingerichtet', 'kein_token');
 }
-if ($bw_ist === '' || !hash_equals($bw_soll, $bw_ist)) {
+if ($bw_ist === '' || !schaubild_band_frei(hash_equals($bw_soll, $bw_ist))) {
     bw_ende(403, ($bw_selftest ? 'SELFTEST' : 'BW') . ';OK=0;ERR=TOKEN',
             'abgewiesen - falsches oder fehlendes Merkwort', 'falsches_token');
 }
