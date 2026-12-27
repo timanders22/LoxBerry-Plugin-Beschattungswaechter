@@ -8,6 +8,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.47, Regeln/07)
 require_once __DIR__ . '/ms_tls.php';
+require_once __DIR__ . '/gesund.php';
 /**
  * Beschattungswaechter - gemeinsamer Unterbau
  *
@@ -2305,6 +2306,19 @@ function bw_nach_update_merker_weg()
     }
 }
 
+/** Steht der erste Takt nach einem Update noch aus? Die Marke gilt so lange wie ein Durchgang alt sein darf. */
+function bw_nach_update()
+{
+    $a = gesund_dateialter(bw_paths()['datadir'] . '/erster_takt_nach_update');
+    return $a >= 0 && $a <= bw_befund_grenzen()[0];
+}
+
+function bw_fehler_satz($fehler, array $stand)
+{
+    $code = isset($stand['code']) ? (int) $stand['code'] : 0;
+    return $code > 0 ? sprintf(bw_t('BEFUND.FEHLER'), $fehler, $code) : sprintf(bw_t('BEFUND.FEHLER0'), $fehler);
+}
+
 function bw_lauf_schreiben($ok, $takt = true)
 {
     $p = bw_paths();
@@ -2358,7 +2372,6 @@ function bw_mqtt_gateway_info()
     $d = @json_decode((string) @file_get_contents(
              $p['lbhome'] . '/config/system/general.json'), true);
     if (!is_array($d) || !isset($d['Mqtt']) || !is_array($d['Mqtt'])) { return null; }
-    $auto = isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : '';
     $udp = 0;
     if (isset($d['Mqtt']['Udpinport'])) { $udp = (int) $d['Mqtt']['Udpinport']; }
     return array(
@@ -2366,7 +2379,7 @@ function bw_mqtt_gateway_info()
            erfundene Name hat in fuenf Linien dieses Hauses dazu gefuehrt,
            dass die Warnung auf JEDER einwandfrei eingerichteten Anlage
            erschien - eine Anzeige, die immer dasselbe sagt, sagt nichts. */
-        'autostart' => in_array((string) $auto, array('1', 'true'), true),
+        'autostart' => gesund_autostart(isset($d['Mqtt']['Gatewayautostart']) ? $d['Mqtt']['Gatewayautostart'] : null),
         'fassung'   => isset($d['Mqtt']['Gatewayversion'])
                        ? (int) $d['Mqtt']['Gatewayversion'] : 0,
         'udpport'   => ($udp > 0 && $udp < 65536) ? $udp : 0,
@@ -3806,7 +3819,7 @@ function bw_trocken($setzen = null)
 
 
 /* ==================================================================
- * G. DER BEFUND - EINE QUELLE FUER OBERFLAECHE, HEALTHCHECK UND MELDUNG
+ * G. DER BEFUND - EINE QUELLE FUER OBERFLAECHE UND MELDUNG
  * ==================================================================
  *
  * Drei Stellen, die dasselbe anders sagen, sind zwei zu viel. Die Reihenfolge
@@ -3814,8 +3827,15 @@ function bw_trocken($setzen = null)
  * gesendet" anfaengt, waehrend gar keine Kennung eingetragen ist, schickt den
  * Leser in die falsche Ecke.
  *
- * Die Skala ist die von LoxBerry: 3 Fehler, 4 Warnung, 5 in Ordnung.
+ * Die Skala ist die von LoxBerry: 3 Fehler, 4 Warnung, 5 in Ordnung. Der
+ * Healthcheck urteilt mit denselben Grenzen in bw_gesund_lage().
  * ================================================================== */
+/** Ab wann es ein Fehler ist: Alter des letzten Durchgangs in s, Fehler in Folge. */
+function bw_befund_grenzen()
+{
+    return array(1800, 3);
+}
+
 function bw_befund(?array $c = null)
 {
     if ($c === null) { $c = bw_config(false); }
@@ -3864,19 +3884,19 @@ function bw_befund(?array $c = null)
            hat lauf.json geloescht, und der erste Takt steht noch aus.
            postinstall.sh legt dafuer eine Marke in den Datenordner, der Lauf
            nimmt sie weg (I4). */
-        if (is_file($p['datadir'] . '/erster_takt_nach_update')) {
+        if (bw_nach_update()) {
             return array(6, bw_t('BEFUND.NACH_UPDATE'));
         }
         return array(4, bw_t('BEFUND.NIE_GELAUFEN'));
     }
+    list($frist, $fehler_ab) = bw_befund_grenzen();
     $alter = time() - (int) $lauf['ts'];
-    if ($alter > 1800) {
+    if ($alter > $frist) {
         return array(3, sprintf(bw_t('BEFUND.STEHT'), (int) round($alter / 60)));
     }
     $fehler = isset($stand['fehler']) ? (int) $stand['fehler'] : 0;
-    if ($fehler >= 3) {
-        return array(3, sprintf(bw_t('BEFUND.FEHLER'), $fehler,
-                                (int) (isset($stand['code']) ? $stand['code'] : 0)));
+    if ($fehler >= $fehler_ab) {
+        return array(3, bw_fehler_satz($fehler, $stand));
     }
     if ($fehler > 0) {
         return array(4, sprintf(bw_t('BEFUND.FEHLER1'), $fehler));
@@ -3889,6 +3909,40 @@ function bw_befund(?array $c = null)
                                (int) $stand['scharf'], (int) $stand['automatiken']);
     }
     return array(5, $text);
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
+function bw_gesund_lage()
+{
+    $c = bw_config(false);
+    $p = bw_paths();
+    $an = !empty($c['aktiv']);
+    $ziele = bw_ziele($c);
+    $lauf = bw_lauf_lesen();
+    $stand = bw_stand_lesen();
+    $alter = (int) $lauf['ts'] > 0 ? max(0, time() - (int) $lauf['ts']) : -1;
+    list($frist, $fehler_ab) = bw_befund_grenzen();
+    $b = array();
+    if (!$an) {
+        $b[] = $ziele ? gesund_b_aus() : gesund_b_einrichten(bw_t('TEXT.L_UUID'));
+    } else {
+        $b[] = bw_sperrdatei_lage() === 'rechte' ? array(3, sprintf(bw_t('BEFUND.SPERRDATEI'), $p['datadir'] . '/lauf.lock')) : null;
+        $ms = bw_miniserver();
+        $nr = trim((string) $c['ms_nr']);
+        $b[] = gesund_b_miniserver($ms && ($nr === '' || in_array($nr, array_column($ms, 'nr'), true)), $ms ? $nr : '');
+        $b[] = gesund_b_fehlt($ziele ? array() : array(bw_t('TEXT.L_UUID')));
+        $b[] = $alter < 0 && bw_nach_update() ? array(6, bw_t('BEFUND.NACH_UPDATE')) : gesund_b_alter('LAUF', $alter, $frist);
+        $fehler = isset($stand['fehler']) ? (int) $stand['fehler'] : 0;
+        if ($fehler >= $fehler_ab) {
+            $b[] = array(3, bw_fehler_satz($fehler, $stand));
+        } elseif ($fehler > 1) {
+            $b[] = array(4, sprintf(bw_t('BEFUND.FEHLER1'), $fehler));
+        }
+    }
+    $scharf = bw_zaehlung_gilt($c, $stand) ? sprintf(bw_t('BEFUND.SCHARF'), (int) $stand['scharf'], (int) $stand['automatiken']) : '';
+    $mqtt = !empty($c['mqtt_ein']);
+    return array('bereit' => $an, 'befunde' => $b, 'gut' => gesund_gut('LAUF', $alter, $scharf),
+        'mqtt' => $mqtt ? 'udp' : '', 'haken' => $mqtt ? bw_v2_haken_soll($c) : null);
 }
 
 /**
@@ -6228,74 +6282,16 @@ function bw_mqtt_namenstabelle(array $c)
 
 /* ---------------- Gateway V2: Selbsttest der Haken (Nachtwelle N4, 0.9.33) ---------------- */
 
-/**
- * Die Abos des MQTT-Gateways V2 aus config/system/subscriptions.json (Subscriptions[].Id je Thema, Noncached):
- * array(Thema => Noncached ja/nein), null = nicht lesbar. Form wie MGiSmart 1.1.28 mg_v2_abos() und Govee 0.9.30
- * gv_mqtt_v2_haken_lage(); die Datei liest bw_v2_haken_lage().
- */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function bw_v2_abos($daten)
 {
-    if (!is_array($daten)) {
-        return null;
-    }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) {
-            continue;
-        }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') {
-            continue;
-        }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/**
- * Soll gegen Ist, rein (liest nichts): array(1|0, fehlt[], noncached_fehlt[], noncached_zu_viel[], angehakt, soll).
- * Soll je Zeile array('thema' => volles Thema, 'name' => Gateway-Name, 'noncached' => bool). Noncached wird in
- * beide Richtungen verglichen: fehlt es, reicht das Gateway einen gleichen Wert nicht weiter; steht es zu viel, geht
- * jeder Wert erneut an den Miniserver.
- */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function bw_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc_fehlt = array();
-    $nc_zuviel = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ($e['noncached'] && !$abo[$e['thema']]) {
-            $nc_fehlt[] = $e['name'];
-        } elseif (!$e['noncached'] && $abo[$e['thema']]) {
-            $nc_zuviel[] = $e['name'];
-        }
-    }
-    return array(($fehlt || $nc_fehlt || $nc_zuviel) ? 0 : 1, $fehlt, $nc_fehlt, $nc_zuviel, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**

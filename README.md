@@ -1,6 +1,6 @@
 # LoxBerry-Plugin „Beschattungswächter“
 
-Version 0.9.50
+Version 0.9.51
 
 Drückt in einem einstellbaren Abstand das **A** — den Knopf, der in Loxone die
 Sonnenstandsautomatik einschaltet und den sonst nur ein Mensch drücken kann.
@@ -20,6 +20,16 @@ Sonnenstandsautomatik einschaltet und den sonst nur ein Mensch drücken kann.
 * Entscheidet **nicht**, ob beschattet wird. Das bleibt Sache der Loxone-Logik.
   Auf Wunsch (ab Werk aus) hält es den Befehl zurück, solange die
   **Ecowitt-Weiche** keine Sonne oder starken Wind meldet.
+
+## Neu in 0.9.51
+
+- **Healthcheck in allen Plugins gleich:** Der Healthcheck läuft jetzt über ein gemeinsames Modul. Die Meldungen gibt es in Deutsch und Englisch, ein Fehler nennt den Namen des Plugins, und bricht die Selbstprüfung ab, steht das da statt eines Fragezeichens. Neu genannt werden beschädigte Einstellungen und, als Hinweis, fehlende Haken im MQTT-Gateway V2. Eine fehlende Kennung ist kein Fehler mehr, sondern eine Warnung, bei ausgeschaltetem Wächter ein Hinweis.
+- Fehlt in der `general.json` die Angabe, ob das MQTT-Gateway von selbst startet (LoxBerry 3.0), gilt es jetzt wie bei LoxBerry selbst als eingeschaltet. Bisher meldete das Plugin dort zu Unrecht, das Gateway sei aus.
+- **Berichtigt – kein Durchgang nach einer Aktualisierung:** Der Hinweis, dass der erste Durchgang nach einer Aktualisierung noch aussteht, gilt jetzt höchstens eine halbe Stunde. Danach meldet das Plugin, dass der Wächter noch nicht gelaufen ist. Bisher blieb der Hinweis stehen, auch wenn der Durchgang nie kam.
+- **Berichtigt – Miniserver nicht erreichbar:** Kommen die Befehle beim Miniserver nicht an, sagt das Plugin genau das. Bisher stand dort „zuletzt HTTP 0“.
+- Ist der gewählte Miniserver im LoxBerry nicht mehr eingetragen, sagt der Healthcheck genau das.
+- Wird eine abgebrochene Aktualisierung wiederholt, etwa nach einem Stromausfall, kommen Einstellungen und Daten auf den Stand davor zurück.
+- Springt die Uhr des LoxBerry während einer Aktualisierung zurück, ruht der Hintergrundlauf trotzdem bis zu ihrem Ende. Bisher konnte er mitten in der Aktualisierung anlaufen.
 
 ## Neu in 0.9.50
 

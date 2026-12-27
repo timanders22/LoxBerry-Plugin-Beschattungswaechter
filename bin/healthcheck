@@ -1,99 +1,39 @@
 #!/usr/bin/env php
 <?php
-/**
- * Beschattungswaechter - Healthcheck fuer LoxBerry
- *
- * Seit LoxBerry 2.2 ruft sbin/healthcheck.pl eine ausfuehrbare Datei dieses
- * Namens im bin-Ordner des Plugins auf - einmal mit 'title', einmal mit
- * 'check'. Die Antwort ist JSON. plugininstall.pl setzt bin/ rekursiv auf
- * 755; die Datei ist damit von selbst ausfuehrbar.
- *
- * WARUM DAS HIER ZAEHLT: am 24.08.2026 stand dieses Plugin vollstaendig
- * installiert da, alle Selbstpruefungen gruen - und tat nichts, weil sein
- * Cron-Eintrag an der falschen Stelle lag. Wer die Plugin-Seite nicht
- * oeffnet, sieht ein unauffaelliges Symbol. Genau der Anwender, bei dem die
- * Einrichtung haengt, hatte keinen Weg, es zu erfahren.
- *
- * Nebengewinn ohne Zusatzarbeit: healthcheck.pl veroeffentlicht das Ergebnis
- * zusaetzlich RETAINED nach MQTT unter <rechnername>/healthcheck/<titel>
- * sowie in die Zusammenfassung. Das Plugin bekommt damit einen zweiten Weg
- * nach Loxone, ohne eine Zeile MQTT-Code.
- *
- * Die LoxBerry-Skala: leer/0 unbekannt, 3 Fehler, 4 Warnung, 5 in Ordnung,
- * 6 Hinweis.
- *
- * Der Befund kommt aus DERSELBEN Funktion wie die Oberflaeche und die
- * Benachrichtigung - bw_befund(). Drei Stellen, die dasselbe anders sagen,
- * sind zwei zu viel.
- */
-
+/* Einstieg fuer den LoxBerry-Healthcheck, in allen Linien byte-gleich (Stamm: Werkzeuge/gemeinsam/healthcheck).
+ * Linieneigen ist nur gesund_linie.php daneben; alles Weitere steht in gesund.php. */
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
+ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+ob_start();
 
-/* Installiert oder Archiv entscheidet der eigene Ablageort: installiert
-   liegt diese Datei unter <home>/bin/plugins/<ordner>, im ausgepackten Archiv
-   unter <archiv>/bin. Bis 0.9.19 wurden drei Kandidaten der Reihe nach
-   probiert; fehlte die eigene Bibliothek, war der zweite aus einem Archiv
-   unter / die Datei /webfrontend/html/plugins/bin/bw_lib.php ab der
-   Laufwerkswurzel (in WSL gemessen, Pruefung-Beschattungswaechter-0.9.20,
-   Fall T5; Bauart ZendureSolarFlow 0.9.26). */
-$bw_gefunden = false;
-if (basename(dirname(__DIR__)) === 'plugins') {
-    $bw_kandidaten = array(dirname(dirname(dirname(__DIR__))) . '/webfrontend/html/plugins/'
-                           . basename(__DIR__) . '/bw_lib.php');
-} else {
-    $bw_kandidaten = array(dirname(__DIR__) . '/webfrontend/html/bw_lib.php');
-}
-foreach ($bw_kandidaten as $bw_kandidat) {
-    if (is_file($bw_kandidat)) {
-        require_once $bw_kandidat;
-        $bw_gefunden = true;
+$gesund_plugin = basename(__DIR__);
+$gesund_wurzel = basename(dirname(__DIR__)) === 'plugins' ? dirname(dirname(dirname(__DIR__))) : '';
+$gesund_modul = '';
+foreach ($gesund_wurzel !== ''
+        ? array($gesund_wurzel . '/webfrontend/html/plugins/' . $gesund_plugin,
+                $gesund_wurzel . '/webfrontend/htmlauth/plugins/' . $gesund_plugin, __DIR__)
+        : array(dirname(__DIR__) . '/webfrontend/html', dirname(__DIR__) . '/webfrontend/htmlauth', __DIR__) as $gesund_ort) {
+    if (is_file($gesund_ort . '/gesund.php')) {
+        $gesund_modul = $gesund_ort . '/gesund.php';
         break;
     }
 }
-if (!$bw_gefunden) {
-    /* WAEHREND EINES UPDATES FEHLT DIE BIBLIOTHEK PLANMAESSIG (I4, Durchgang
-       30.09.2026): der Installer kopiert bin/ vor webfrontend/html/. Liegt
-       die Marke, die preupgrade.sh als Erstes anlegt, ist das ein Hinweis
-       (Stufe 6), kein Fehler. Die Bibliothek ist hier nicht geladen - der
-       Satz steht deshalb fest auf Deutsch. */
-    $bw_marke = (basename(dirname(__DIR__)) === 'plugins')
-        ? dirname(dirname(dirname(__DIR__))) . '/data/plugins/' . basename(__DIR__) . '.upgrade_laeuft'
-        : '';
-    if ($bw_marke !== '' && is_file($bw_marke)) {
-        echo json_encode(array(
-            'desc'   => 'Beschattungswaechter',
-            'status' => 6,
-            'result' => 'Das Plugin wird gerade aktualisiert. Geprüft wird wieder nach dem '
-                      . 'ersten Durchgang des Takts.',
-        ));
-        exit(0);
-    }
-    /* Auch der Fehlerfall antwortet in der vorgesehenen Form. Ein
-       Healthcheck, der nichts ausgibt, ist von einem, der nicht laeuft,
-       nicht zu unterscheiden. */
-    echo json_encode(array(
-        'desc'   => 'Beschattungswaechter',
-        'status' => 3,
-        'result' => 'Die Bibliothek bw_lib.php wurde nicht gefunden - das Plugin '
-                  . 'ist unvollstaendig installiert.',
-    ));
+if ($gesund_modul === '') {
+    $gesund_marke = $gesund_wurzel . '/data/plugins/' . $gesund_plugin . '.upgrade_laeuft';
+    $gesund_seit = $gesund_wurzel !== '' && is_file($gesund_marke) ? trim((string) file_get_contents($gesund_marke)) : '';
+    $gesund_seit = preg_match('/^[0-9]{1,12}\z/', $gesund_seit) ? time() - (int) $gesund_seit : -1;
+    $gesund_update = $gesund_seit >= 0 && $gesund_seit < 3600;
+    ob_end_clean();
+    echo json_encode(array('desc' => $gesund_plugin, 'status' => $gesund_update ? 6 : 3, 'result' => $gesund_update
+        ? 'Das Plugin wird gerade aktualisiert. / The plugin is being updated.'
+        : $gesund_plugin . ': Das Plugin ist unvollständig installiert (gesund.php fehlt). / The plugin is not completely installed.'), JSON_UNESCAPED_UNICODE) . "\n";
     exit(0);
 }
+require_once $gesund_modul;
 
-$bw_was = isset($argv[1]) ? (string) $argv[1] : 'check';
-if ($bw_was === 'title') {
-    echo json_encode(array('desc' => 'Beschattungswaechter'));
-    exit(0);
+$gesund = gesund_beginn(__DIR__, isset($argv[1]) ? (string) $argv[1] : 'check');
+foreach ($gesund['laden'] as $gesund_datei) {
+    require_once $gesund_datei;
 }
-
-/* bw_config(false): der Healthcheck legt nichts an. Er laeuft aus dem Cron
-   und aus der Systemseite - beides sind Leser, keine Einrichter. */
-list($bw_stufe, $bw_text) = bw_befund(bw_config(false));
-
-echo json_encode(array(
-    'desc'    => 'Beschattungswaechter',
-    'status'  => $bw_stufe,
-    'result'  => $bw_text,
-    'logfile' => bw_paths()['logdatei'],
-));
-exit(0);
+gesund_ende($gesund);

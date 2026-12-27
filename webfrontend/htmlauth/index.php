@@ -1734,7 +1734,7 @@ function bw_zeile(&$liste, $was, $ok, $wie)
    seit drei Stunden stehender Takt ergab 0 rote Zeilen, waehrend der
    Healthcheck derselben Lage Stufe 3 meldete (Pruefbericht Oberflaeche O3). */
 
-/* 1. Der Befund - DIESELBE Funktion wie Healthcheck und Benachrichtigung.
+/* 1. Der Befund - DIESELBE Funktion wie die Benachrichtigung.
    Stufe 5 ist ein Haken, 6 (abgeschaltet, Update laeuft) ein Strich, 3 und
    4 ein Befund. */
 list($bw_bst, $bw_btx) = bw_befund($bw_cfg);
