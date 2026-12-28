@@ -1,6 +1,6 @@
 # LoxBerry-Plugin „Beschattungswächter“
 
-Version 0.9.51
+Version 0.9.52
 
 Drückt in einem einstellbaren Abstand das **A** — den Knopf, der in Loxone die
 Sonnenstandsautomatik einschaltet und den sonst nur ein Mensch drücken kann.
@@ -20,6 +20,19 @@ Sonnenstandsautomatik einschaltet und den sonst nur ein Mensch drücken kann.
 * Entscheidet **nicht**, ob beschattet wird. Das bleibt Sache der Loxone-Logik.
   Auf Wunsch (ab Werk aus) hält es den Befehl zurück, solange die
   **Ecowitt-Weiche** keine Sonne oder starken Wind meldet.
+
+## Neu in 0.9.52
+
+- **Berichtigt – Meldung nach der Installation:** Solange der Wächter ausgeschaltet oder noch nicht eingerichtet ist, legt er keine LoxBerry-Benachrichtigung mehr an. Bisher kam nach einer Neuinstallation sofort eine Störungsmeldung.
+- **Berichtigt – eine Störung, eine Meldung:** Dieselbe Störung wird nur noch einmal gemeldet und ein zweites Mal nur, wenn sie von einer Warnung zu einem Fehler wird. Bisher kam bei jedem weiteren gescheiterten Durchgang eine neue Meldung, weil sich die Zahl im Satz geändert hatte.
+- **Berichtigt – ein einzelner Fehlversuch:** Scheitert ein Durchgang einmal, steht das nur im Text. Gemeldet wird ab dem zweiten Fehlversuch in Folge, ab dem dritten als Fehler. Meldung und Healthcheck urteilen jetzt gleich.
+- **Berichtigt – Meldung alle fünf Minuten:** Ließ sich der Datenordner nicht beschreiben, etwa weil die Speicherkarte voll war, kam dieselbe Störung in jedem Takt neu. Jetzt bleibt es auch dann bei einer Meldung.
+- Ein eingeschalteter Wächter ohne Ziel gilt jetzt als Warnung, nicht mehr als Fehler. Nach der Aktualisierung kommt dafür keine zweite Meldung.
+- In den ersten 20 Minuten nach einem Start des LoxBerry und während die `general.json` gerade nicht lesbar ist, kommt keine Meldung, dass der Miniserver nicht erreichbar ist oder fehlt.
+- Die Meldung einer Störung an SignalBot kommt jetzt auch, wenn die Ansage ausgeschaltet ist. Bisher unterblieb sie dann.
+- **Ansagen und SignalBot:** Steht dieselbe Meldung mehrfach in der Warteliste, geht sie nur einmal hinaus. Was während einer laufenden Ansage dazukommt, geht gleich danach hinaus und bleibt nicht liegen. Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wer die Ansage ausschaltet, während eine Meldung noch auf das Ende der Sperre wartet, bekommt sie über SignalBot, sofern das eingeschaltet ist. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
 
 ## Neu in 0.9.51
 

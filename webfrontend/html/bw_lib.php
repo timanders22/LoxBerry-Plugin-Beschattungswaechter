@@ -3830,12 +3830,13 @@ function bw_trocken($setzen = null)
  * Die Skala ist die von LoxBerry: 3 Fehler, 4 Warnung, 5 in Ordnung. Der
  * Healthcheck urteilt mit denselben Grenzen in bw_gesund_lage().
  * ================================================================== */
-/** Ab wann es ein Fehler ist: Alter des letzten Durchgangs in s, Fehler in Folge. */
+/** Alter des letzten Durchgangs in s, Fehler in Folge fuer Stufe 3, Fehler in Folge fuer Stufe 4. */
 function bw_befund_grenzen()
 {
-    return array(1800, 3);
+    return array(1800, 3, 2);
 }
 
+/** array(Stufe, Satz, Kennung). Die Kennung bleibt gleich, solange die Lage dieselbe ist; der Satz traegt Zaehler und Zeiten. */
 function bw_befund(?array $c = null)
 {
     if ($c === null) { $c = bw_config(false); }
@@ -3856,28 +3857,29 @@ function bw_befund(?array $c = null)
        normal bewertet, und der Reiter Test nennt die Marke. */
     $marke = bw_marke_pfad();
     if ($marke !== '' && bw_marke_gilt($marke)) {
-        return array(6, bw_t('BEFUND.UPDATE_LAEUFT'));
+        return array(6, bw_t('BEFUND.UPDATE_LAEUFT'), 'UPDATE');
     }
 
     $cron = $p['lbhome'] !== ''
         ? $p['lbhome'] . '/system/cron/cron.05min/' . $p['plugin'] : '';
     if ($cron !== '' && !is_file($cron)) {
-        return array(3, sprintf(bw_t('BEFUND.CRON'), bw_e($cron)));
-    }
-    /* N10 (Gruppe 23, B15): ein root-eigenes lauf.lock legt den Takt still - "Sperrdatei nicht beschreibbar". */
-    if (bw_sperrdatei_lage() === 'rechte') {
-        return array(3, sprintf(bw_t('BEFUND.SPERRDATEI'), bw_e($p['datadir'] . '/lauf.lock')));
-    }
-    if (!bw_miniserver()) {
-        return array(3, bw_t('BEFUND.KEIN_MS'));
-    }
-    if (!$ziele) {
-        return array(3, bw_t('BEFUND.KEIN_ZIEL'));
+        return array(3, sprintf(bw_t('BEFUND.CRON'), bw_e($cron)), 'CRON');
     }
     if (empty($c['aktiv'])) {
         /* Ausgeschaltet ist KEIN Fehler. Ein Healthcheck, der auf jeder
            bewusst abgeschalteten Anlage rot steht, wird nicht mehr gelesen. */
-        return array(6, bw_t('BEFUND.AUS'));
+        return $ziele ? array(6, bw_t('BEFUND.AUS'), 'AUS')
+            : array_merge(gesund_b_einrichten(bw_t('TEXT.L_UUID')), array('EINRICHTEN'));
+    }
+    /* N10 (Gruppe 23, B15): ein root-eigenes lauf.lock legt den Takt still - "Sperrdatei nicht beschreibbar". */
+    if (bw_sperrdatei_lage() === 'rechte') {
+        return array(3, sprintf(bw_t('BEFUND.SPERRDATEI'), bw_e($p['datadir'] . '/lauf.lock')), 'SPERRDATEI');
+    }
+    if (!bw_miniserver()) {
+        return array(3, bw_t('BEFUND.KEIN_MS'), 'KEIN_MS');
+    }
+    if (!$ziele) {
+        return array(4, bw_t('BEFUND.KEIN_ZIEL'), 'KEIN_ZIEL');
     }
     if ((int) $lauf['ts'] === 0) {
         /* Nach einem Update ist "noch nie gelaufen" falsch: purge_installation
@@ -3885,30 +3887,31 @@ function bw_befund(?array $c = null)
            postinstall.sh legt dafuer eine Marke in den Datenordner, der Lauf
            nimmt sie weg (I4). */
         if (bw_nach_update()) {
-            return array(6, bw_t('BEFUND.NACH_UPDATE'));
+            return array(6, bw_t('BEFUND.NACH_UPDATE'), 'NACH_UPDATE');
         }
-        return array(4, bw_t('BEFUND.NIE_GELAUFEN'));
+        return array(4, bw_t('BEFUND.NIE_GELAUFEN'), 'NIE_GELAUFEN');
     }
-    list($frist, $fehler_ab) = bw_befund_grenzen();
+    list($frist, $fehler_ab, $warn_ab) = bw_befund_grenzen();
     $alter = time() - (int) $lauf['ts'];
     if ($alter > $frist) {
-        return array(3, sprintf(bw_t('BEFUND.STEHT'), (int) round($alter / 60)));
+        return array(3, sprintf(bw_t('BEFUND.STEHT'), (int) round($alter / 60)), 'STEHT');
     }
     $fehler = isset($stand['fehler']) ? (int) $stand['fehler'] : 0;
     if ($fehler >= $fehler_ab) {
-        return array(3, bw_fehler_satz($fehler, $stand));
+        return array(3, bw_fehler_satz($fehler, $stand), 'FEHLER');
     }
-    if ($fehler > 0) {
-        return array(4, sprintf(bw_t('BEFUND.FEHLER1'), $fehler));
+    if ($fehler >= $warn_ab) {
+        return array(4, sprintf(bw_t('BEFUND.FEHLER1'), $fehler), 'FEHLER');
     }
     $text = sprintf(bw_t('BEFUND.OK'), count($ziele), (int) round($alter / 60));
+    if ($fehler > 0) { $text .= ' ' . sprintf(bw_t('BEFUND.FEHLER1'), $fehler); }
     /* Nur eine geltende Zaehlung (C3) - abgeschaltet hiesse der alte Wert
        sonst weiter "gemessen". */
     if (bw_zaehlung_gilt($c, $stand)) {
         $text .= ' ' . sprintf(bw_t('BEFUND.SCHARF'),
                                (int) $stand['scharf'], (int) $stand['automatiken']);
     }
-    return array(5, $text);
+    return array(5, $text, 'OK');
 }
 
 /** Die Fakten fuer den Healthcheck (gesund.php); schreibt nichts. */
@@ -3921,7 +3924,7 @@ function bw_gesund_lage()
     $lauf = bw_lauf_lesen();
     $stand = bw_stand_lesen();
     $alter = (int) $lauf['ts'] > 0 ? max(0, time() - (int) $lauf['ts']) : -1;
-    list($frist, $fehler_ab) = bw_befund_grenzen();
+    list($frist, $fehler_ab, $warn_ab) = bw_befund_grenzen();
     $b = array();
     if (!$an) {
         $b[] = $ziele ? gesund_b_aus() : gesund_b_einrichten(bw_t('TEXT.L_UUID'));
@@ -3935,7 +3938,7 @@ function bw_gesund_lage()
         $fehler = isset($stand['fehler']) ? (int) $stand['fehler'] : 0;
         if ($fehler >= $fehler_ab) {
             $b[] = array(3, bw_fehler_satz($fehler, $stand));
-        } elseif ($fehler > 1) {
+        } elseif ($fehler >= $warn_ab) {
             $b[] = array(4, sprintf(bw_t('BEFUND.FEHLER1'), $fehler));
         }
     }
@@ -4219,19 +4222,12 @@ function bw_ansage_warte($fn)
 {
     $d = bw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -4327,11 +4323,11 @@ function bw_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function bw_ansage_senden($jetzt = null)
+function bw_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = bw_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = bw_ansage_warte(function ($alt) { return array(array(), $alt); });
@@ -4340,6 +4336,7 @@ function bw_ansage_senden($jetzt = null)
     foreach (is_array($l) ? $l : array() as $e) {
         if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= BW_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = bw_ansage_cfg();
         bw_ansage_token_pflegen($conf);
@@ -4353,44 +4350,75 @@ function bw_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { bw_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             bw_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && bw_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { bw_ansage_senden($jetzt, $noch - 1); }
     return $erg;
+}
+
+/** Will die Ansage (eingeschaltet, mit Haken) oder die Meldung an SignalBot die Stoerung? Mit $jetzt nur, wenn die Ansage auch jemand hoert. */
+function bw_stoerung_gewuenscht(array $cfg, $jetzt = false)
+{
+    $t = bw_tts($cfg);
+    return (bw_ansage_anlass_sprache('stoerung', $cfg) && ($jetzt ? ansage_hoerbar($t, bw_ansage_regeln($cfg), bw_ansage_k()) : !in_array($t['mode'], array('aus', 'audioserver'), true)))
+        || meld_anlass_an(bw_meld_block($cfg), 'stoerung');
 }
 
 /**
  * Die Stoerung, die auf ihre Ansage wartet (Hausherr 02.11.2026: "erst sprechen wenn hochgefahren"). Gerufen aus bw_melden(), also in jedem 5-Minuten-Takt.
  * Rueckgabe: nichts | wartet | gelegt | entfaellt | aus. Gesprochen wird genau einmal je Stoerung, nie in der Nachtruhe, nie vor der eingestellten Uhrzeit.
+ * Was in die Sperre fiel und anhaelt, wartet nach deren Ende noch einmal ('weg').
  */
 function bw_ansage_takt($stufe, $jetzt = null)
 {
     $jetzt = $jetzt === null ? time() : (int) $jetzt;
     $f = bw_paths()['datadir'] . '/ansage_stoerung.json';
-    $w = is_file($f) ? json_decode((string) @file_get_contents($f), true) : null;
-    if (!is_array($w) || empty($w['seit'])) { return 'nichts'; }
+    $w = json_decode(meld_merker_lesen($f), true);
     $cfg = bw_ansage_cfg();
-    if (bw_tts($cfg)['mode'] === 'aus' || !bw_ansage_anlass_an('stoerung', $cfg)) {
-        bw_json_schreiben($f, array());
+    $an = bw_stoerung_gewuenscht($cfg);
+    if (empty($w['seit'])) {
+        $weg = bw_meld_nachholen('stoerung', $an && (int) $stufe < 5 ? 1 : 0, $jetzt);
+        if ($weg === '') { return 'nichts'; }
+        $w = array('seit' => $jetzt, 'weg' => $weg);
+        meld_merker_schreiben($f, json_encode($w), 0600);
+    }
+    if (!$an) {
+        meld_merker_schreiben($f, '');
         return 'aus';
     }
     if ((int) $stufe >= 5) {
-        bw_json_schreiben($f, array());
+        meld_merker_schreiben($f, '');
         bw_log('Ansage entfaellt: die Stoerung ist vor der Ansage behoben.');
         return 'entfaellt';
     }
     $ab = isset($cfg['ansage_fruehestens']) && is_string($cfg['ansage_fruehestens']) ? $cfg['ansage_fruehestens'] : '07:30';
     /* 0.9.46: die Nachtruhe mit den Regeln fuer heute; die Uhrzeit zuerst, dann fragt sie den Broker nur ab $ab. */
-    if (date('H:i', $jetzt) < $ab || bw_nachtruhe_heute(bw_ansage_regeln($cfg), $jetzt, bw_ansage_k())) { return 'wartet'; }
-    if (!bw_json_schreiben($f, array())) {
+    if (date('H:i', $jetzt) < $ab || bw_nachtruhe_heute(bw_ansage_regeln($cfg), $jetzt, bw_ansage_k()) || !bw_stoerung_gewuenscht($cfg, true)) { return 'wartet'; }
+    if (meld_merker_schreiben($f, '') === '') {
         bw_log('Ansage der Stoerung unterbleibt: ansage_stoerung.json laesst sich nicht schreiben.');
         return 'aus';
     }
-    bw_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => bw_t('ANSAGEPLUGIN.SATZ_STOERUNG'))), $jetzt);
+    if (!isset($w['weg'])) { bw_meld_nachholen('stoerung', 2, $jetzt); }
+    bw_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => bw_t('ANSAGEPLUGIN.SATZ_STOERUNG')) + (isset($w['weg']) ? array('weg' => $w['weg']) : array())), $jetzt);
     return 'gelegt';
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function bw_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = bw_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = bw_ansage_cfg();
+        $a = strtok($s, '|');
+        return array('block' => bw_meld_block($c), 'm' => bw_meld_block($c)['sperre_min'], 'a' => bw_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => bw_ansage_anlass_sprache($a, $c) && ansage_hoerbar(bw_tts($c), bw_ansage_regeln($c), bw_ansage_k()));
+    });
 }
 
 /** Die Flanke: Der Befund faellt unter Stufe 5. Nur bei eingeschaltetem Waechter, sonst spraeche ein nie eingerichtetes Plugin. */
@@ -4400,21 +4428,29 @@ function bw_ansage_merken($stufe, $alt, $c, $jetzt = null)
     $vorher = $alt === '' ? 6 : (int) strtok($alt, '|');
     if ((int) $stufe >= 5 || $vorher < 5 || empty($c['aktiv'])) { return false; }
     $cfg = bw_ansage_cfg();
-    if (bw_tts($cfg)['mode'] === 'aus' || !bw_ansage_anlass_an('stoerung', $cfg)) { return false; }
-    return bw_json_schreiben(bw_paths()['datadir'] . '/ansage_stoerung.json', array('seit' => $jetzt));
+    if (!bw_stoerung_gewuenscht($cfg)) { return false; }
+    return meld_merker_schreiben(bw_paths()['datadir'] . '/ansage_stoerung.json', json_encode(array('seit' => $jetzt)), 0600) !== '';
 }
 
 function bw_melden(?array $c = null)
 {
-    list($stufe, $text) = bw_befund($c);
+    list($stufe, $text, $kennung) = bw_befund($c);
     bw_ansage_takt($stufe);     // 0.9.34: eine wartende Ansage, in jedem Takt
     $p = bw_paths();
+    meld_glocke(null, $p['datadir'], $p['lbhome'] . '/libs/phplib/loxberry_log.php');     // was der Webserver nicht annahm
     $merker = $p['datadir'] . '/.befund';
-    $alt = is_file($merker) ? trim((string) @file_get_contents($merker)) : '';
-    $neu = $stufe . '|' . md5($text);
+    $alt = meld_merker_lesen($merker);
+    $neu = $stufe . '|' . $kennung;
     if ($alt === $neu) { return false; }
-    if (!is_dir($p['datadir'])) { @mkdir($p['datadir'], 0775, true); }
-    @file_put_contents($merker, $neu);
+    /* Kurz nach dem Hochfahren ist erst ein Versuch gemacht; der naechste folgt nach 15 Minuten. */
+    $l = gesund_laufzeit();
+    if ($kennung === 'FEHLER' && meld_anlauf(0, 1200, null, $l >= 0 ? $l : null)) { return false; }
+    if ($kennung === 'KEIN_MS' && !is_array(gesund_json($p['lbhome'] . '/config/system/general.json'))) { return false; }     // gerade nicht lesbar
+    /* Schon gemeldet: ein Merker, der leer oder unlesbar ist, und einer bis 0.9.51 (Stufe und md5 des Satzes) mit derselben Stufe; "kein Ziel" hatte dort Stufe 3. */
+    $stufen = $kennung === 'KEIN_ZIEL' ? '[34]' : $stufe;
+    $schon = ($alt === '' && is_file($merker)) || preg_match('/^' . $stufen . '\|[0-9a-f]{32}\z/', $alt);
+    meld_merker_schreiben($merker, $neu, 0600);
+    if ($schon) { return false; }
     /* 0.9.34: nur merken; gesprochen wird in bw_ansage_takt(), erst nach der Nachtruhe und nicht vor der eingestellten Uhrzeit. */
     if (bw_ansage_merken($stufe, $alt, is_array($c) ? $c : bw_config())) { bw_ansage_takt($stufe); }
     /* notify_ext() steckt in loxberry_log.php, und die laedt weder der
@@ -4442,11 +4478,11 @@ function bw_melden(?array $c = null)
      * notify_ext() verwarf die Meldung ("Notification: Missing parameters" auf stderr), und im Cron war es immer das erste Laden. */
     $p = bw_paths();
     if ($stufe <= 4 && function_exists('notify_ext')) {
-        @notify_ext(array(
+        meld_glocke(array(
             'PACKAGE' => $p['plugin'], 'NAME' => 'beschattung',
             'MESSAGE' => $text,
             'SEVERITY' => ($stufe === 3 ? 3 : 4),
-        ));
+        ), $p['datadir']);
     }
     bw_log('Befund gewechselt: Stufe ' . $stufe . ' - ' . $text);
     return true;
